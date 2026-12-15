@@ -114,22 +114,13 @@ pintln(event.Int(0)) // prints 65536
 ```
 
 ## Cancellation
-Golang provides developers with a powerful control for its concurrency flow. We know the state of a channel and whether it would block a go routine or not. So, by using this language construct, we can discard any emitted event. It's a good practice to design your application with timeouts so that you cancel the operations if needed as shown below:
-
-Assume you have time out to emit the events:
+Use `EmitContext` to stop pending deliveries when a context expires or is
+canceled. The channel closes when the emission finishes.
 ```go
-done := e.Emit("broadcast", "the", "event", "with", "timeout")
-
-select {
-case <-done:
-	// so the sending is done
-case <-time.After(timeout):
-	// time is out, let's discard emitting
-	close(done)
-}
+ctx, cancel := context.WithTimeout(context.Background(), timeout)
+defer cancel()
+<-e.EmitContext(ctx, "broadcast", "the", "event", "with", "timeout")
 ```
-
-It's pretty useful to control any goroutines inside an emitter instance.
 
 ## Callbacks-only usage
 using the emitter in more traditional way is possible, as well. If you don't need the async mode or you very attentive to the application resources, then the recipe is to use an emitter with zero capacity or to use `FlagVoid` to skip sending into the listener channel and use middleware as callback:

@@ -8,6 +8,7 @@ The design goals are:
 package emitter
 
 import (
+	"context"
 	"path"
 	"sync"
 )
@@ -206,9 +207,26 @@ func (e *Emitter) Topics() []string {
 // Emit emits an event with the rest arguments to all
 // listeners which were covered by topic(it can be pattern).
 func (e *Emitter) Emit(topic string, args ...interface{}) chan struct{} {
+	done := make(chan struct{}, 1)
+	e.emit(topic, args, done, done)
+	return done
+}
+
+// EmitContext emits an event until delivery completes or ctx is canceled.
+// The returned channel closes after the emission finishes.
+func (e *Emitter) EmitContext(ctx context.Context, topic string, args ...interface{}) <-chan struct{} {
+	done := make(chan struct{})
+	if ctx.Err() != nil {
+		close(done)
+		return done
+	}
+	e.emit(topic, args, done, ctx.Done())
+	return done
+}
+
+func (e *Emitter) emit(topic string, args []interface{}, done chan struct{}, cancel <-chan struct{}) {
 	e.mu.Lock()
 	e.init()
-	done := make(chan struct{}, 1)
 
 	match, _ := e.matched(topic)
 
@@ -240,7 +258,7 @@ func (e *Emitter) Emit(topic string, args ...interface{}) chan struct{} {
 			}
 
 			if (evn.Flags | FlagSync) == evn.Flags {
-				_, remove, _ := pushEvent(done, lstnr.ch, &evn)
+				_, remove, _ := pushEvent(cancel, lstnr.ch, &evn)
 				if remove {
 					defer e.Off(event.Topic, lstnr.ch)
 				}
@@ -249,7 +267,7 @@ func (e *Emitter) Emit(topic string, args ...interface{}) chan struct{} {
 				haveToWait = true
 				go func(lstnr listener, event *Event) {
 					e.mu.Lock()
-					_, remove, _ := pushEvent(done, lstnr.ch, event)
+					_, remove, _ := pushEvent(cancel, lstnr.ch, event)
 					if remove {
 						defer e.Off(event.Topic, lstnr.ch)
 					}
@@ -271,11 +289,10 @@ func (e *Emitter) Emit(topic string, args ...interface{}) chan struct{} {
 	}
 
 	e.mu.Unlock()
-	return done
 }
 
 func pushEvent(
-	done chan struct{},
+	done <-chan struct{},
 	lstnr chan Event,
 	event *Event,
 ) (success, remove bool, err error) {
@@ -342,7 +359,7 @@ func drop(l []listener, i int) []listener {
 }
 
 func send(
-	done chan struct{},
+	done <-chan struct{},
 	ch chan Event,
 	e Event, wait bool,
 ) (sent, canceled bool) {

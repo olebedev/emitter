@@ -1,6 +1,7 @@
 package emitter
 
 import (
+	"context"
 	"reflect"
 	"testing"
 	"time"
@@ -233,6 +234,55 @@ func TestSyncCancellation(t *testing.T) {
 	case e := <-pipe:
 		expect(t, e, nil)
 	default:
+	}
+}
+
+func TestEmitContext(t *testing.T) {
+	t.Run("finishes delivery before cancel", func(t *testing.T) {
+		e := New(1)
+		listener := e.On("test")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		waitForEmission(t, e.EmitContext(ctx, "test", 1))
+		cancel()
+		if len(listener) != 1 {
+			t.Fatal("event was not delivered")
+		}
+		expect(t, (<-listener).Int(0), 1)
+	})
+
+	t.Run("cancels blocked delivery", func(t *testing.T) {
+		e := New(0)
+		e.On("test")
+		ctx, cancel := context.WithCancel(context.Background())
+
+		done := e.EmitContext(ctx, "test")
+		cancel()
+		waitForEmission(t, done)
+	})
+
+	t.Run("skips an already canceled emission", func(t *testing.T) {
+		e := New(1)
+		listener := e.On("test")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		waitForEmission(t, e.EmitContext(ctx, "test"))
+		select {
+		case <-listener:
+			t.Fatal("event was delivered with a canceled context")
+		default:
+		}
+	})
+}
+
+func waitForEmission(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("emission did not finish")
 	}
 }
 
